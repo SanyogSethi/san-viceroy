@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Env (contains secrets; use .env.example as template)
+.env
+.env.local
+.env.*.local
+
+# Build
+dist/
+
+# Logs / OS
+.DS_Store
+*.log
+npm-debug.log*
