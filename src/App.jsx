@@ -1,8 +1,7 @@
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom'
 import Landing from './screens/Landing'
 import Login from './screens/Login'
 import CityMap from './screens/CityMap'
-import CivicQuests from './screens/CivicQuests'
 import NarrativeFeed from './screens/NarrativeFeed'
 import AttentionTracker from './screens/AttentionTracker'
 import EthicsPanel from './screens/EthicsPanel'
@@ -13,7 +12,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import { AuthProvider } from './context/AuthContext'
 import { CityStateProvider } from './state/cityState'
 
-const CITY_ROUTES = ['/city', '/missions', '/feed', '/attention', '/ethics']
+const CITY_ROUTES = ['/city', '/feed', '/attention', '/ethics']
 
 function WarningBubbleGate() {
   const location = useLocation()
@@ -31,7 +30,7 @@ function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/brief" element={<ProtectedRoute><MissionBrief /></ProtectedRoute>} />
             <Route path="/city" element={<ProtectedRoute><CityMap /></ProtectedRoute>} />
-            <Route path="/missions" element={<ProtectedRoute><CivicQuests /></ProtectedRoute>} />
+            <Route path="/missions" element={<Navigate to="/feed" replace />} />
             <Route path="/feed" element={<ProtectedRoute><NarrativeFeed /></ProtectedRoute>} />
             <Route path="/attention" element={<ProtectedRoute><AttentionTracker /></ProtectedRoute>} />
             <Route path="/ethics" element={<ProtectedRoute><EthicsPanel /></ProtectedRoute>} />

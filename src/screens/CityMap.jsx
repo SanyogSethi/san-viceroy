@@ -147,12 +147,6 @@ export default function CityMap() {
         </div>
         <div className="flex items-center gap-2 md:gap-3 flex-wrap">
           <Link
-            to="/missions"
-            className="font-body text-white/55 hover:text-neon-amber text-[10px] uppercase tracking-[0.25em] transition-colors"
-          >
-            Mission terminal
-          </Link>
-          <Link
             to="/feed"
             className="font-body text-white/55 hover:text-neon-magenta text-[10px] uppercase tracking-[0.25em] transition-colors"
           >

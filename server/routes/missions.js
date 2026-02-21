@@ -6,6 +6,9 @@ import { redactText } from '../utils/censor.js'
 
 const router = Router()
 const REPORT_THRESHOLD = 5
+// Citizen → Influencer when reputation reaches this value (from completing missions)
+const PROMOTION_REPUTATION_THRESHOLD = 5
+const PROMOTION_INFLUENCER_IDS = ['river', 'nexus', 'echo', 'void']
 
 // GET /api/missions — list missions (active + completed; optional filter)
 router.get('/', authenticate, async (req, res) => {
@@ -24,7 +27,7 @@ router.get('/', authenticate, async (req, res) => {
 // POST /api/missions — create mission (influencer only); censorship applied
 router.post('/', authenticate, requireRole('influencer'), async (req, res) => {
   try {
-    const { title, description, reputationReward, scenario } = req.body
+    const { title, description, reputationReward, scenario, location } = req.body
     if (!title || !description) {
       return res.status(400).json({ error: 'Title and description required' })
     }
@@ -38,6 +41,7 @@ router.post('/', authenticate, requireRole('influencer'), async (req, res) => {
       influencerId: req.user.influencerId || 'river',
       reportCount: 0,
       reporters: [],
+      location: typeof location === 'string' ? location.trim() : '',
     })
     res.status(201).json({
       mission: { ...mission.toObject(), id: mission._id.toString() },
@@ -69,7 +73,7 @@ router.patch('/:id/report', authenticate, async (req, res) => {
   }
 })
 
-// PATCH /api/missions/:id/complete — complete mission; citizens earn reputation
+// PATCH /api/missions/:id/complete — complete mission; citizens earn reputation; promote to influencer at threshold
 router.patch('/:id/complete', authenticate, async (req, res) => {
   try {
     const mission = await Mission.findById(req.params.id)
@@ -79,18 +83,32 @@ router.patch('/:id/complete', authenticate, async (req, res) => {
     await mission.save()
 
     let newReputation = req.user.reputation
+    let promoted = false
     if (req.user.role === 'citizen') {
       const reward = Math.max(0, Number(mission.reputationReward) || 1)
-      await User.updateOne(
-        { _id: req.user._id },
-        { $inc: { reputation: reward } }
-      )
       newReputation = (req.user.reputation || 0) + reward
+      const update = { $inc: { reputation: reward } }
+      let assignedInfluencerId
+      if (newReputation >= PROMOTION_REPUTATION_THRESHOLD) {
+        assignedInfluencerId = PROMOTION_INFLUENCER_IDS[req.user._id.toString().length % PROMOTION_INFLUENCER_IDS.length]
+        update.$set = { role: 'influencer', influencerId: assignedInfluencerId }
+        promoted = true
+      }
+      await User.updateOne({ _id: req.user._id }, update)
+      if (promoted) {
+        return res.json({
+          mission: { ...mission.toObject(), id: mission._id.toString() },
+          reputation: newReputation,
+          promoted: true,
+          influencerId: assignedInfluencerId,
+        })
+      }
     }
 
     res.json({
       mission: { ...mission.toObject(), id: mission._id.toString() },
       reputation: newReputation,
+      promoted: false,
     })
   } catch (e) {
     res.status(500).json({ error: e.message || 'Failed to complete' })

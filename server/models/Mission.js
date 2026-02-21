@@ -10,6 +10,7 @@ const missionSchema = new mongoose.Schema({
   influencerId: { type: String, required: true }, // river, nexus, etc.
   reportCount: { type: Number, default: 0 },
   reporters: [{ type: String }],
+  location: { type: String, default: '' }, // city district name, e.g. "Meridian Quarter"
 }, { timestamps: true })
 
 export const Mission = mongoose.model('Mission', missionSchema)

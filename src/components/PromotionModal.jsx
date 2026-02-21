@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useCityState } from '../state/cityState'
 
-const CITY_ROUTES = ['/city', '/missions', '/feed', '/attention', '/ethics']
+const CITY_ROUTES = ['/city', '/feed', '/attention', '/ethics']
 
 export default function PromotionModal() {
   const location = useLocation()

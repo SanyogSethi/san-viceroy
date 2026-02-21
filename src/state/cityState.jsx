@@ -111,7 +111,7 @@ const INITIAL_ATTENTION_STORM = 35
 const INITIAL_COOPERATION = 40
 const INITIAL_CITY_TRUST = 60
 
-// Citizen → Influencer promotion when reputation (respect) reaches this level (0–4).
+// Citizen → Influencer: (1) Zone missions use respectLevel 0–4; promotion at 4. (2) API missions use DB reputation; server promotes at 5 (see server/routes/missions.js PROMOTION_REPUTATION_THRESHOLD).
 export const PROMOTION_THRESHOLD = 4
 // Influencer demotion when their reputation falls below this.
 export const DEMOTION_THRESHOLD = 0
@@ -185,6 +185,15 @@ function reducer(state, action) {
         ...state,
         playerRole: isInfluencer ? 'influencer' : 'citizen',
         currentInfluencerId: isInfluencer && influencerId ? influencerId : null,
+      }
+    }
+    case 'SERVER_PROMOTION': {
+      const { influencerId } = action.payload
+      return {
+        ...state,
+        playerRole: 'influencer',
+        currentInfluencerId: influencerId || null,
+        justPromoted: true,
       }
     }
     case 'LOGOUT': {
@@ -352,6 +361,7 @@ export function CityStateProvider({ children }) {
       setPlayerRole: (role) => dispatch({ type: 'SET_PLAYER_ROLE', payload: role }),
       loginAsCitizen: () => dispatch({ type: 'LOGIN', payload: { role: 'citizen' } }),
       loginAsInfluencer: (influencerId) => dispatch({ type: 'LOGIN', payload: { role: 'influencer', influencerId } }),
+      setServerPromotion: (influencerId) => dispatch({ type: 'SERVER_PROMOTION', payload: { influencerId } }),
       logout: () => dispatch({ type: 'LOGOUT' }),
       justPromoted: state.justPromoted ?? false,
       clearJustPromoted: () => dispatch({ type: 'CLEAR_JUST_PROMOTED' }),

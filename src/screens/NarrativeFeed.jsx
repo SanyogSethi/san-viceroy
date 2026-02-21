@@ -1,11 +1,12 @@
 import { useMemo, useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useCityState } from '../state/cityState'
+import { useCityState, SCENARIOS } from '../state/cityState'
 import { useAuth } from '../context/AuthContext'
 import { missionsApi } from '../api/client'
 import { getReputationLevel } from '../utils/reputation'
 import { redactText } from '../utils/censor'
+import { buildMissions, urgencyTag, RESPECT_TITLES_FOR_LEVEL } from '../utils/zoneMissions'
 
 // ─── DESIGN INTENT ─────────────────────────────────────────────────────────
 // Single city (Vice City–style). No nearby-people — districts only. Influencers
@@ -114,7 +115,7 @@ function missionPostsFromState(stateMissions, respectLevel) {
   return fromState.length ? fromState : seed
 }
 
-// Map API missions (from DB) to feed card shape
+// Map API missions (from DB) to feed card shape; include location (city district)
 function apiMissionsToFeedItems(apiMissions) {
   return (apiMissions || []).map((m) => {
     const inf = INFLUENCERS.find((i) => i.id === (m.influencerId || 'river')) ?? INFLUENCERS[0]
@@ -134,6 +135,7 @@ function apiMissionsToFeedItems(apiMissions) {
       reportCount: m.reportCount || 0,
       isStateMission: true,
       fromApi: true,
+      location: m.location || '',
     }
   })
 }
@@ -198,6 +200,9 @@ function InfluencerMissionCard({ item, onAcceptMission, onReportMission, isCitiz
       </div>
       <div className="p-4">
         <p className="font-display text-white text-sm tracking-wide mb-2">{item.content.title}</p>
+        {item.location && (
+          <p className="font-body text-white/55 text-[11px] uppercase tracking-[0.2em] mb-2">Location: {item.location}</p>
+        )}
         <p className="font-body text-white/80 text-sm leading-relaxed mb-4">{item.content.body}</p>
         <div className="flex flex-wrap gap-2">
           {canAccept && (
@@ -228,6 +233,65 @@ function InfluencerMissionCard({ item, onAcceptMission, onReportMission, isCitiz
       </div>
       <div className="px-4 pb-3">
         <p className="font-body text-white/30 text-[10px] uppercase tracking-wider">{item.timestamp}</p>
+      </div>
+    </motion.div>
+  )
+}
+
+// Zone-based mission (from Mission Terminal merge): shows location and choices
+function ZoneMissionCard({ mission, zoneName, onChoose, respectLevel }) {
+  const tag = urgencyTag(mission.urgency)
+  const locked = mission.minRespect != null && respectLevel < mission.minRespect
+  const unlockTitle = mission.minRespect != null ? RESPECT_TITLES_FOR_LEVEL[mission.minRespect] : null
+
+  return (
+    <motion.div
+      className={`rounded-lg border backdrop-blur-sm shadow-hud overflow-hidden ${locked ? 'border-neon-amber/30 bg-midnight/50 opacity-90' : 'border-border bg-midnight/70'}`}
+      layout
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25 }}
+    >
+      <div className="p-4 border-b border-border/50 flex items-start justify-between gap-3">
+        <div>
+          <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-body uppercase tracking-wider ${tag.className}`}>
+            {tag.label}
+          </span>
+          <h3 className="mt-2 font-display text-white text-sm tracking-wide">{mission.title}</h3>
+          <p className="font-body text-white/55 text-[11px] uppercase tracking-[0.2em] mt-1">
+            Location: {zoneName}
+          </p>
+        </div>
+        {locked && (
+          <span className="px-2 py-0.5 rounded text-[10px] font-body uppercase tracking-wider bg-neon-amber/20 text-neon-amber">
+            Unlock: {unlockTitle}
+          </span>
+        )}
+        {!locked && <div className="w-2 h-2 rounded-full bg-neon-cyan/70 shadow-glow-cyan animate-pulse" aria-hidden />}
+      </div>
+      <div className="p-4">
+        <p className="font-body text-white/80 text-sm leading-relaxed mb-4">{mission.context}</p>
+        {locked ? (
+          <p className="font-body text-white/50 text-xs uppercase tracking-wider">
+            Raise your respect to unlock this mission.
+          </p>
+        ) : (
+          <div className="grid gap-2">
+            {mission.choices.map((c, idx) => (
+              <motion.button
+                key={idx}
+                type="button"
+                onClick={() => onChoose(c.outcome)}
+                className="text-left rounded border border-border/70 bg-charcoal/60 hover:bg-charcoal/85 transition-colors px-4 py-3"
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.99 }}
+              >
+                <p className="font-body text-white/90 text-sm">{c.label}</p>
+                <p className="font-body text-white/40 text-[11px] uppercase tracking-wider mt-1">Accept outcome</p>
+              </motion.button>
+            ))}
+          </div>
+        )}
       </div>
     </motion.div>
   )
@@ -361,12 +425,13 @@ const SCENARIO_OPTIONS = [
   { value: 'protest', label: 'Protest' },
 ]
 
-// Influencer-only: create mission via API (saved to DB, appears in feed instantly)
-function CreateMissionForm({ onCreated }) {
+// Influencer-only: create mission via API (saved to DB, appears in feed instantly); includes city location
+function CreateMissionForm({ onCreated, zones = [] }) {
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [reputationReward, setReputationReward] = useState(1)
   const [scenario, setScenario] = useState('default')
+  const [location, setLocation] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
 
@@ -375,11 +440,12 @@ function CreateMissionForm({ onCreated }) {
     setError('')
     setSubmitting(true)
     try {
-      await missionsApi.create({ title, description, reputationReward, scenario })
+      await missionsApi.create({ title, description, reputationReward, scenario, location: location || undefined })
       setTitle('')
       setDescription('')
       setReputationReward(1)
       setScenario('default')
+      setLocation('')
       onCreated?.()
     } catch (err) {
       setError(err.message || 'Failed to create mission')
@@ -412,6 +478,19 @@ function CreateMissionForm({ onCreated }) {
             className="w-full px-3 py-2 rounded border border-border bg-charcoal/80 text-white font-body text-sm placeholder-white/30 focus:border-neon-cyan/50 outline-none"
             required
           />
+        </div>
+        <div>
+          <label className="block font-body text-white/60 text-[10px] uppercase tracking-wider mb-1">Location (city district)</label>
+          <select
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            className="w-full px-3 py-2 rounded border border-border bg-charcoal/80 text-white font-body text-sm focus:border-neon-cyan/50 outline-none"
+          >
+            <option value="">— Select district —</option>
+            {zones.map((z) => (
+              <option key={z.id} value={z.name}>{z.name}</option>
+            ))}
+          </select>
         </div>
         <div>
           <label className="block font-body text-white/60 text-[10px] uppercase tracking-wider mb-1">Description</label>
@@ -460,11 +539,12 @@ function CreateMissionForm({ onCreated }) {
 
 export default function NarrativeFeed() {
   const { user, refreshUser } = useAuth()
-  const { zones, respectLevel, warnings, addWarning, applyOutcome, influencerRep, currentInfluencerId } = useCityState()
+  const { zones, respectLevel, warnings, addWarning, applyOutcome, influencerRep, currentInfluencerId, cityScenario, setScenario, setServerPromotion } = useCityState()
   const [tab, setTab] = useState('missions')
   const [apiMissions, setApiMissions] = useState([])
   const [missionsLoading, setMissionsLoading] = useState(true)
   const [missionsError, setMissionsError] = useState('')
+  const [lastSignal, setLastSignal] = useState(null)
 
   const isInfluencer = user?.role === 'influencer'
   const isCitizen = user?.role === 'citizen'
@@ -487,18 +567,23 @@ export default function NarrativeFeed() {
   }, [fetchMissions])
 
   const missionPosts = useMemo(() => apiMissionsToFeedItems(apiMissions), [apiMissions])
+  const zoneMissions = useMemo(() => buildMissions(zones, respectLevel, cityScenario), [zones, respectLevel, cityScenario])
   const warningPosts = useMemo(() => generateWarningPosts(zones, warnings), [zones, warnings])
 
+  const zoneName = (id) => zones?.find((z) => z.id === id)?.name ?? 'Unknown'
   const items = tab === 'warnings' ? warningPosts : missionPosts
   const CardComponent = tab === 'warnings' ? InfluencerWarningCard : InfluencerMissionCard
   const firstZoneId = zones?.[0]?.id ?? 'meridian'
 
   const onCompleteMission = async (missionId) => {
     try {
-      await missionsApi.complete(missionId)
+      const res = await missionsApi.complete(missionId)
       applyOutcome({ zoneId: firstZoneId, newMood: undefined, respectDelta: 1 })
       fetchMissions()
-      refreshUser() // update citizen reputation in profile
+      await refreshUser() // update citizen reputation (and role if promoted)
+      if (res.promoted && res.influencerId && setServerPromotion) {
+        setServerPromotion(res.influencerId)
+      }
     } catch (_) {}
   }
   const onReportMission = async (missionId) => {
@@ -580,10 +665,10 @@ export default function NarrativeFeed() {
           </div>
         )}
 
-        {/* Influencer: Add Mission (API) */}
+        {/* Influencer: Add Mission (API) — with location (city district) */}
         {isInfluencer && (
           <div id="add-mission">
-            <CreateMissionForm onCreated={fetchMissions} />
+            <CreateMissionForm onCreated={fetchMissions} zones={zones || []} />
           </div>
         )}
 
@@ -625,7 +710,7 @@ export default function NarrativeFeed() {
           </p>
         )}
 
-        {/* Two tabs: Warnings | Missions */}
+        {/* Two tabs: Warnings | Missions (Mission Terminal merged into Missions) */}
         <div className="flex gap-2 mb-6 border-b border-border/50 pb-4">
           <button
             type="button"
@@ -651,34 +736,102 @@ export default function NarrativeFeed() {
           </button>
         </div>
 
+        {/* Missions tab: scenario selector (for district missions) + API missions + zone missions, all with location */}
+        {tab === 'missions' && (
+          <div className="mb-4 p-3 rounded-lg border border-border/50 bg-charcoal/30">
+            <p className="font-body text-white/50 text-[10px] uppercase tracking-wider mb-2">City scenario (district missions)</p>
+            <div className="flex flex-wrap gap-2">
+              {SCENARIOS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setScenario(s.id)}
+                  className={`px-3 py-1.5 rounded border font-body text-xs transition-colors ${
+                    cityScenario === s.id ? 'border-neon-green/40 bg-neon-green/10 text-white' : 'border-border/70 bg-charcoal/40 text-white/70 hover:text-white'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="grid gap-4">
           <AnimatePresence mode="wait">
-            {tab === 'missions' && missionsError && (
-              <p className="px-3 py-2 rounded border border-neon-red/50 bg-neon-red/10 font-body text-neon-red text-sm mb-4">{missionsError}</p>
-            )}
-            {tab === 'missions' && missionsLoading && missionPosts.length === 0 && (
-              <p className="font-body text-white/50 text-sm uppercase tracking-wider">Loading missions…</p>
-            )}
-            {tab === 'missions' && !missionsLoading && missionPosts.length === 0 && !missionsError && (
-              <p className="font-body text-white/50 text-sm mb-4">
-                No missions yet.{isInfluencer ? ' Use the form above to create one.' : ' Influencers create missions; you can accept and report them here.'}
-              </p>
-            )}
-            {items.map((item) =>
-              tab === 'missions' ? (
-                <InfluencerMissionCard
-                  key={item.id}
-                  item={item}
-                  onAcceptMission={onCompleteMission}
-                  onReportMission={onReportMission}
-                  isCitizen={isCitizen}
-                />
-              ) : (
-                <InfluencerWarningCard key={item.id} item={item} />
-              )
+            {tab === 'warnings' && warningPosts.map((item) => (
+              <InfluencerWarningCard key={item.id} item={item} />
+            ))}
+            {tab === 'missions' && (
+              <>
+                {missionsError && (
+                  <p className="px-3 py-2 rounded border border-neon-red/50 bg-neon-red/10 font-body text-neon-red text-sm mb-4">{missionsError}</p>
+                )}
+                {missionsLoading && missionPosts.length === 0 && zoneMissions.length === 0 && (
+                  <p className="font-body text-white/50 text-sm uppercase tracking-wider">Loading missions…</p>
+                )}
+                {!missionsLoading && missionPosts.length === 0 && zoneMissions.length === 0 && !missionsError && (
+                  <p className="font-body text-white/50 text-sm mb-4">
+                    No missions yet.{isInfluencer ? ' Use the form above to create one.' : ' Influencers create missions; district missions appear below by scenario.'}
+                  </p>
+                )}
+                {/* API missions (with location when set) */}
+                {missionPosts.map((item) => (
+                  <InfluencerMissionCard
+                    key={item.id}
+                    item={item}
+                    onAcceptMission={onCompleteMission}
+                    onReportMission={onReportMission}
+                    isCitizen={isCitizen}
+                  />
+                ))}
+                {/* Zone-based district missions (Mission Terminal merge); each shows Location: district */}
+                {zoneMissions.map((m) => (
+                  <ZoneMissionCard
+                    key={m.id}
+                    mission={m}
+                    zoneName={zoneName(m.zoneId)}
+                    respectLevel={respectLevel}
+                    onChoose={(outcome) => {
+                      applyOutcome({ zoneId: m.zoneId, newMood: outcome.newMood, respectDelta: outcome.respectDelta })
+                      setLastSignal({ zoneId: m.zoneId, text: outcome.narrativeSignal })
+                      refreshUser()
+                    }}
+                  />
+                ))}
+              </>
             )}
           </AnimatePresence>
         </div>
+
+        {/* Narrative signal overlay (after completing a district mission) */}
+        <AnimatePresence>
+          {lastSignal && (
+            <motion.div
+              className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-2xl rounded border border-border bg-charcoal/95 backdrop-blur-md shadow-hud px-5 py-4"
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 16 }}
+              transition={{ type: 'spring', damping: 22 }}
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="font-body text-white/40 text-[11px] uppercase tracking-[0.25em]">
+                    Narrative signal — {zoneName(lastSignal.zoneId)}
+                  </p>
+                  <p className="font-body text-white/85 text-sm mt-2">{lastSignal.text}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLastSignal(null)}
+                  className="font-body text-white/40 hover:text-white text-sm uppercase tracking-wider transition-colors"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <div className="mt-8 pt-6 border-t border-border/50">
           <p className="font-body text-white/30 text-[10px] uppercase tracking-[0.25em] text-center">
